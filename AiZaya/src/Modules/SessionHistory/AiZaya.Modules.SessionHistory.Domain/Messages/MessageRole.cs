@@ -9,7 +9,7 @@ namespace AiZaya.Modules.SessionHistory.Domain.Messages;
 /// </summary>
 public enum MessageRole
 {
-    User = 0,
+    UserMessage = 0,
     AssistantResponse = 1,
     AssistantMessage = 2
 }
@@ -23,7 +23,7 @@ public static class MessageRoleValidator
     {
         return Rule.CreateBuilder()
             .ErrorIf(nameof(MessageRole), !Enum.IsDefined(typeof(MessageRole), value),
-                $"Неизвестное значение MessageRole: {value}. Допустимые: 0 (User), 1 (AssistantResponse), 2 (AssistantMessage)")
+                $"Неизвестное значение MessageRole: {value}. Допустимые: 0 (UserMessage), 1 (AssistantResponse), 2 (AssistantMessage)")
             .Build();
     }
 }

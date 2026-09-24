@@ -4,13 +4,14 @@ namespace AiZaya.Modules.SessionHistory.Domain.Chunks;
 
 /// <summary>
 /// ChunkRole — роль чанка для ранжирования в RRR-поиске.
-/// morozcode понижает score для tool_output чанков (TOOL_OUTPUT_PENALTY = 0.15).
+/// 1:1 с MessageRole: UserMessage, AssistantResponse, AssistantMessage.
+/// ToolOutput НЕ чанкуется — AssistantResponse содержит ответ ассистента.
 /// </summary>
 public enum ChunkRole
 {
     UserMessage = 0,
     AssistantMessage = 1,
-    ToolOutput = 2
+    AssistantResponse = 2
 }
 
 /// <summary>
@@ -22,7 +23,7 @@ public static class ChunkRoleValidator
     {
         return Rule.CreateBuilder()
             .ErrorIf(nameof(ChunkRole), !Enum.IsDefined(typeof(ChunkRole), value),
-                $"Неизвестное значение ChunkRole: {value}. Допустимые: 0 (UserMessage), 1 (AssistantMessage), 2 (ToolOutput)")
+                $"Неизвестное значение ChunkRole: {value}. Допустимые: 0 (UserMessage), 1 (AssistantMessage), 2 (AssistantResponse)")
             .Build();
     }
 }

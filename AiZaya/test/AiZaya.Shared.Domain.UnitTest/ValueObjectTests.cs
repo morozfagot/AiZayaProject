@@ -16,7 +16,7 @@ public class ValueObjectTests
             Currency = currency;
         }
 
-        protected override IEnumerable<object?> GetEqualityComponents()
+        protected override IEnumerable<object> GetComparisonValues()
         {
             yield return Amount;
             yield return Currency;

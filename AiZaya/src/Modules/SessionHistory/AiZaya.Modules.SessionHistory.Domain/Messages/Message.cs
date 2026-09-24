@@ -2,6 +2,7 @@ using AiZaya.Modules.SessionHistory.Domain.Messages.Events;
 using AiZaya.Modules.SessionHistory.Domain.Sessions;
 using AiZaya.Shared.Domain.Abstractions;
 using AiZaya.Shared.Domain.Results;
+using System.Text.Json;
 
 namespace AiZaya.Modules.SessionHistory.Domain.Messages;
 
@@ -13,16 +14,29 @@ namespace AiZaya.Modules.SessionHistory.Domain.Messages;
 public sealed partial class Message : AggregateRoot<MessageId>
 {
     public SessionId SessionId { get; private set; } = null!;
+
     public Source Source { get; private set; } = null!;
+
     public MessageRole Role { get; private set; }
+
     public MessageKind Kind { get; private set; }
+
     public Content Content { get; private set; } = null!;
+
     public Timestamp Timestamp { get; private set; } = null!;
+
     public Mode? Mode { get; private set; }
+
     public IReadOnlyList<ToolCall> ToolCalls { get; private set; } = [];
+
     public ParentMessageId? ParentMessageId { get; private set; }
-    public IReadOnlyList<int> IndexedDimensions { get; private set; } = [];
-    public IndexingStatus IndexingStatus { get; private set; }
+
+    public IReadOnlyList<Dimension> IndexedDimensions { get; private set; } = [];
+
+    public IndexingState IndexingState { get; private set; }
+
+    public ProcessingStatus? Processed { get; private set; }
+
     public DateTime CreatedAt { get; private set; }
 
     private Message()
@@ -49,12 +63,20 @@ public sealed partial class Message : AggregateRoot<MessageId>
             .ErrorIf(nameof(MessageKind), !Enum.IsDefined(typeof(MessageKind), (int)kind), "MessageKind должен быть валидным")
             .ErrorIf(nameof(Content), content is null || string.IsNullOrWhiteSpace(content.Value), "Content не может быть пустым")
             .ErrorIf(nameof(Timestamp), timestamp is null, "Timestamp должен быть указан")
+            .ErrorIf(nameof(MessageKind), kind == MessageKind.ToolUse && role != MessageRole.AssistantMessage,
+                "MessageKind.ToolUse допустим только при роли AssistantMessage")
+            .ErrorIf(nameof(MessageKind), kind == MessageKind.ToolResult && role != MessageRole.AssistantResponse,
+                "MessageKind.ToolResult допустим только при роли AssistantResponse")
             .Build();
 
         if (rule.IsFailure)
         {
             return rule.Error;
         }
+
+        ProcessingStatus? initialProcessed = role == MessageRole.AssistantResponse
+            ? null
+            : ProcessingStatus.NotProcessed;
 
         var message = new Message
         {
@@ -69,9 +91,14 @@ public sealed partial class Message : AggregateRoot<MessageId>
             ToolCalls = toolCalls ?? [],
             ParentMessageId = parentMessageId,
             IndexedDimensions = [],
-            IndexingStatus = IndexingStatus.Pending,
+            IndexingState = IndexingState.Pending,
+            Processed = initialProcessed,
             CreatedAt = DateTime.UtcNow
         };
+
+        var toolCallsJson = message.ToolCalls.Count > 0
+            ? JsonSerializer.Serialize(message.ToolCalls.Select(tc => new { tc.ToolName, tc.Arguments }))
+            : null;
 
         message.Raise(new MessageCreatedDomainEvent(
             message.Id.Value,
@@ -79,6 +106,8 @@ public sealed partial class Message : AggregateRoot<MessageId>
             message.Source.Value,
             (int)message.Role,
             (int)message.Kind,
+            message.Content.Value,
+            toolCallsJson,
             ComputeContentHash(message.Content.Value),
             message.Timestamp.Value,
             message.Mode?.Value,
@@ -87,40 +116,84 @@ public sealed partial class Message : AggregateRoot<MessageId>
         return message;
     }
 
-    public Result AddIndexedDimension(int dimension)
+    /// <summary>
+    /// Регистрирует индексацию в размерности. Передаваемая размерность и есть ТЕКУЩАЯ
+    /// (индексация всегда выполняется в размерности активного эмбеддера) → статус Indexed.
+    /// </summary>
+    public Result MarkIndexed(Dimension dimension)
     {
+        if (dimension is null)
+        {
+            return MessageErrors.InvalidDimension;
+        }
+
         if (IndexedDimensions.Contains(dimension))
         {
             return MessageErrors.AlreadyIndexed(Id, dimension);
         }
 
-        var updated = IndexedDimensions.Append(dimension).ToArray();
-        IndexedDimensions = updated;
-        IndexingStatus = IndexingStatus.Indexed;
+        IndexedDimensions = IndexedDimensions.Append(dimension).ToArray();
+        IndexingState = IndexingState.Indexed;
 
-        Raise(new MessageIndexedDomainEvent(Id.Value, SessionId.Value, dimension, DateTime.UtcNow));
-        Raise(new IndexingCompletedDomainEvent(Id.Value, SessionId.Value, dimension, updated.Length, DateTime.UtcNow));
+        Raise(new MessageIndexedDomainEvent(Id.Value, SessionId.Value, dimension.Value, DateTime.UtcNow));
 
         return Result.Success();
     }
 
-    public Result RemoveIndexedDimension(int dimension)
+    /// <summary>
+    /// Очистка индекса сообщения в размерности: удаляет размерность из проиндексированных,
+    /// статус в Pending и публикует <see cref="MessageIndexClearedDomainEvent"/>.
+    /// </summary>
+    public Result ClearIndexedDimension(Dimension dimension)
     {
+        if (dimension is null)
+        {
+            return MessageErrors.InvalidDimension;
+        }
+
         if (!IndexedDimensions.Contains(dimension))
         {
             return Result.Success();
         }
 
-        var updated = IndexedDimensions.Where(d => d != dimension).ToArray();
-        IndexedDimensions = updated;
-        IndexingStatus = updated.Length == 0 ? IndexingStatus.Pending : IndexingStatus.Indexed;
+        IndexedDimensions = IndexedDimensions.Where(d => d != dimension).ToArray();
+        IndexingState = IndexingState.Pending;
+
+        Raise(new MessageIndexClearedDomainEvent(Id.Value, SessionId.Value, dimension.Value, DateTime.UtcNow));
 
         return Result.Success();
     }
 
-    public void MarkIndexing() => IndexingStatus = IndexingStatus.Indexing;
+    /// <summary>
+    /// Устанавливает сообщение в состояние индексации. Возвращает ошибку, если уже индексируется.
+    /// </summary>
+    public Result MarkIndexing()
+    {
+        if (IndexingState == IndexingState.Indexing)
+        {
+            return MessageErrors.AlreadyIndexing(Id);
+        }
 
-    public void MarkError() => IndexingStatus = IndexingStatus.Error;
+        IndexingState = IndexingState.Indexing;
+        return Result.Success();
+    }
+
+    public void MarkError() => IndexingState = IndexingState.Error;
+
+    /// <summary>
+    /// Отмечает сообщение как обработанное (инференс выполнен).
+    /// AssistantResponse априори не обрабатывается — статус для него неприменим.
+    /// </summary>
+    public Result MarkProcessed()
+    {
+        if (Role == MessageRole.AssistantResponse)
+        {
+            return MessageErrors.CannotProcess(Id);
+        }
+
+        Processed = ProcessingStatus.Processed;
+        return Result.Success();
+    }
 
     private static string ComputeContentHash(string content)
     {

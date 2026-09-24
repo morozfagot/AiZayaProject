@@ -27,5 +27,5 @@ public interface IVectorChunkRepository
     /// <summary>
     /// "Очистить индекс" — удаление чанков в размерности (без привязки к сессии).
     /// </summary>
-    Task DeleteByDimensionAsync(int dimension, CancellationToken cancellationToken);
+    Task DeleteByDimensionAsync(Dimension dimension, CancellationToken cancellationToken);
 }

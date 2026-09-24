@@ -21,13 +21,12 @@ public interface IMessageRepository
     /// </summary>
     Task DeleteByMessageIdAsync(MessageId messageId, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<Message>> GetNotIndexedInDimensionAsync(
-        SessionId sessionId,
-        int dimension,
+    Task<IReadOnlyList<Message>> GetWithIndexingStatusAsync(
+        IndexingState status,
         CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<Message>> GetWithIndexingStatusAsync(
-        SessionId sessionId,
-        IndexingStatus status,
-        CancellationToken cancellationToken);
+    /// <summary>
+    /// Возвращает все сообщения без текущей размерности IndexedDimensions.
+    /// </summary>
+    Task<IReadOnlyList<Message>> GetNotIndexedDimensionAsync(Dimension indexedDimensions, CancellationToken cancellationToken);
 }

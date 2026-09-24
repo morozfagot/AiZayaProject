@@ -10,7 +10,7 @@ public sealed partial class Embedder : AggregateRoot<EmbedderId>
     public ProviderId ProviderId { get; private set; } = null!;
     public ModelName ModelName { get; private set; } = null!;
     public VectorDimension Dimension { get; private set; } = null!;
-    public bool IsActive { get; private set; }
+    public ActiveStatus IsActive { get; private set; } = null!;
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime? DeactivatedAtUtc { get; private set; }
 
@@ -25,9 +25,9 @@ public sealed partial class Embedder : AggregateRoot<EmbedderId>
         DateTime nowUtc)
     {
         var rule = Rule.CreateBuilder()
-            .ErrorIf(nameof(Embedder), providerId is null, "ProviderId должен быть указан")
-            .ErrorIf(nameof(Embedder), modelName is null, "ModelName должен быть указан")
-            .ErrorIf(nameof(Embedder), dimension is null, "VectorDimension должен быть указан")
+            .ErrorIf(nameof(ProviderId), providerId is null || providerId.Value == Guid.Empty, "ProviderId не может быть пустым")
+            .ErrorIf(nameof(ModelName), modelName is null, "ModelName должен быть указан")
+            .ErrorIf(nameof(VectorDimension), dimension is null, "VectorDimension должна быть указана")
             .Build();
 
         if (rule.IsFailure)
@@ -41,7 +41,7 @@ public sealed partial class Embedder : AggregateRoot<EmbedderId>
             ProviderId = providerId!,
             ModelName = modelName!,
             Dimension = dimension!,
-            IsActive = true,
+            IsActive = ActiveStatus.Create(true).Value!,
             CreatedAtUtc = nowUtc
         };
 
@@ -57,12 +57,12 @@ public sealed partial class Embedder : AggregateRoot<EmbedderId>
 
     public Result Deactivate(DateTime nowUtc)
     {
-        if (!IsActive)
+        if (!IsActive.Value)
         {
             return EmbedderErrors.Disabled(Id);
         }
 
-        IsActive = false;
+        IsActive = ActiveStatus.Create(false).Value!;
         DeactivatedAtUtc = nowUtc;
         Raise(new EmbedderDeactivatedDomainEvent(Id.Value, ProviderId.Value, nowUtc));
         return Result.Success();
@@ -70,12 +70,12 @@ public sealed partial class Embedder : AggregateRoot<EmbedderId>
 
     public Result Activate(DateTime nowUtc)
     {
-        if (IsActive)
+        if (IsActive.Value)
         {
             return Result.Success();
         }
 
-        IsActive = true;
+        IsActive = ActiveStatus.Create(true).Value!;
         DeactivatedAtUtc = null;
         Raise(new EmbedderActivatedDomainEvent(Id.Value, ProviderId.Value, nowUtc));
         return Result.Success();

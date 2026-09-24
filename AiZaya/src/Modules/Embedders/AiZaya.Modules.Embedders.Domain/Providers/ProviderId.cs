@@ -1,4 +1,5 @@
 using AiZaya.Shared.Domain.Abstractions.Interfaces;
+using AiZaya.Shared.Domain.Results;
 
 namespace AiZaya.Modules.Embedders.Domain.Providers;
 
@@ -9,6 +10,17 @@ public sealed partial class ProviderId : IValueObject
     }
 
     public Guid Value { get; private set; }
+
+    /// <summary>
+    /// Доменный чекер идентификатора provider из внешнего значения.
+    /// Используется в Create(Guid) и напрямую во FluentValidation-валидаторах.
+    /// </summary>
+    public static Rule Validate(Guid value)
+    {
+        return Rule.CreateBuilder()
+            .ErrorIf(nameof(ProviderId), value == Guid.Empty, "ProviderId не может быть пустым Guid")
+            .Build();
+    }
 
     public static ProviderId Create() => new() { Value = Guid.CreateVersion7() };
 

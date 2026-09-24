@@ -1,5 +1,6 @@
 using AiZaya.Shared.Domain.Abstractions;
 using AiZaya.Shared.Domain.Results;
+using AiZaya.Modules.Embedders.Domain.Embedders;
 using AiZaya.Modules.Embedders.Domain.Providers.Events;
 
 namespace AiZaya.Modules.Embedders.Domain.Providers;
@@ -11,7 +12,7 @@ public sealed partial class Provider : AggregateRoot<ProviderId>
     public ApiKeyReference ApiKeyReference { get; private set; } = null!;
     public TimeoutMs TimeoutMs { get; private set; } = null!;
     public RateLimitPolicy RateLimit { get; private set; } = null!;
-    public bool IsActive { get; private set; }
+    public ActiveStatus IsActive { get; private set; } = null!;
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime? DeactivatedAtUtc { get; private set; }
 
@@ -48,13 +49,13 @@ public sealed partial class Provider : AggregateRoot<ProviderId>
             ApiKeyReference = apiKeyReference!,
             TimeoutMs = timeoutMs!,
             RateLimit = rateLimit!,
-            IsActive = true,
+            IsActive = ActiveStatus.Create(true).Value!,
             CreatedAtUtc = nowUtc
         };
 
         provider.Raise(new ProviderConfiguredDomainEvent(
             provider.Id.Value,
-            type.Value,
+            type!.Value,
             nowUtc));
 
         return provider;
@@ -72,7 +73,7 @@ public sealed partial class Provider : AggregateRoot<ProviderId>
             .ErrorIf(nameof(Provider), newApiKeyReference is null, "ApiKeyReference должен быть указан")
             .ErrorIf(nameof(Provider), newTimeoutMs is null, "TimeoutMs должен быть указан")
             .ErrorIf(nameof(Provider), newRateLimit is null, "RateLimitPolicy должна быть указана")
-            .ErrorIf(nameof(Provider), !IsActive, "Нельзя обновлять деактивированный Provider")
+            .ErrorIf(nameof(Provider), !IsActive.Value, "Нельзя обновлять деактивированный Provider")
             .Build();
 
         if (rule.IsFailure)
@@ -91,12 +92,12 @@ public sealed partial class Provider : AggregateRoot<ProviderId>
 
     public Result Deactivate(DateTime nowUtc)
     {
-        if (!IsActive)
+        if (!IsActive.Value)
         {
             return ProviderErrors.Disabled(Id);
         }
 
-        IsActive = false;
+        IsActive = ActiveStatus.Create(false).Value!;
         DeactivatedAtUtc = nowUtc;
         Raise(new ProviderDeactivatedDomainEvent(Id.Value, nowUtc));
         return Result.Success();
@@ -104,12 +105,12 @@ public sealed partial class Provider : AggregateRoot<ProviderId>
 
     public Result Activate(DateTime nowUtc)
     {
-        if (IsActive)
+        if (IsActive.Value)
         {
             return Result.Success();
         }
 
-        IsActive = true;
+        IsActive = ActiveStatus.Create(true).Value!;
         DeactivatedAtUtc = null;
         Raise(new ProviderActivatedDomainEvent(Id.Value, nowUtc));
         return Result.Success();

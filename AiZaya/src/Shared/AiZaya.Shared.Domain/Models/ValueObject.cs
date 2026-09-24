@@ -6,7 +6,7 @@ namespace AiZaya.Shared.Domain.Abstractions;
 /// </summary>
 public abstract class ValueObject : IEquatable<ValueObject>
 {
-    protected abstract IEnumerable<object?> GetEqualityComponents();
+    protected abstract IEnumerable<object> GetComparisonValues();
 
     public bool Equals(ValueObject? other)
     {
@@ -25,7 +25,7 @@ public abstract class ValueObject : IEquatable<ValueObject>
             return false;
         }
 
-        return GetEqualityComponents().SequenceEqual(other.GetEqualityComponents());
+        return GetComparisonValues().SequenceEqual(other.GetComparisonValues());
     }
 
     public override bool Equals(object? obj)
@@ -50,7 +50,7 @@ public abstract class ValueObject : IEquatable<ValueObject>
 
     public override int GetHashCode()
     {
-        return GetEqualityComponents()
+        return GetComparisonValues()
             .Select(x => x?.GetHashCode() ?? 0)
             .Aggregate((x, y) => x ^ y);
     }

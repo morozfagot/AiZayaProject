@@ -17,6 +17,9 @@ namespace AiZaya.Modules.SessionHistory.Domain.Chunks;
 /// Фильтрация шума — инвариант агрегата. Паттерны живут здесь как private static
 /// и подбираются в <see cref="Create"/> в зависимости от <see cref="ChunkRole"/>.
 /// Никаких доменных сервисов.
+/// Размерность при создании НЕ задаётся: чанк хранит СПИСОК размерностей
+/// (<see cref="IndexedDimensions"/>), в которых он проиндексирован (как сообщение).
+/// Список пополняется при индексации чанка (<see cref="AddIndexedDimension"/>).
 /// </remarks>
 public sealed partial class Chunk : AggregateRoot<ChunkId>
 {
@@ -24,8 +27,10 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
     public Source Source { get; private set; } = null!;
     public MessageId MessageId { get; private set; } = null!;
     public ChunkIndex ChunkIndex { get; private set; } = null!;
-    public string Content { get; private set; } = null!;
+    public Content Content { get; private set; } = null!;
     public ChunkRole Role { get; private set; }
+    public IReadOnlyList<Dimension> IndexedDimensions { get; private set; } = [];
+    public IndexingState IndexingState { get; private set; }
     public DateTime CreatedAt { get; private set; }
 
     private Chunk()
@@ -37,7 +42,7 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
         Source source,
         MessageId messageId,
         ChunkIndex chunkIndex,
-        string content,
+        Content content,
         ChunkRole role)
     {
         var rule = Rule.CreateBuilder()
@@ -45,9 +50,9 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
             .ErrorIf(nameof(Source), source is null || string.IsNullOrWhiteSpace(source.Value), "Source должен быть валидным")
             .ErrorIf(nameof(MessageId), messageId is null || string.IsNullOrWhiteSpace(messageId.Value), "MessageId не может быть пустым")
             .ErrorIf(nameof(ChunkIndex), chunkIndex is null, "ChunkIndex должен быть указан")
-            .ErrorIf(nameof(Chunk), string.IsNullOrWhiteSpace(content), "Content не может быть пустым")
+            .ErrorIf(nameof(Content), content is null || string.IsNullOrWhiteSpace(content.Value), "Content не может быть пустым")
             .ErrorIf(nameof(ChunkRole), !Enum.IsDefined(typeof(ChunkRole), (int)role), "ChunkRole должен быть валидным")
-            .ErrorIf(nameof(Chunk), IsNoise(content, role), "Content является шумом и не может быть проиндексирован")
+            .ErrorIf(nameof(Chunk), IsNoise(content!.Value), "Content является шумом и не может быть проиндексирован")
             .Build();
 
         if (rule.IsFailure)
@@ -62,22 +67,90 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
             Source = source!,
             MessageId = messageId!,
             ChunkIndex = chunkIndex!,
-            Content = content,
+            Content = content!,
             Role = role,
+            IndexedDimensions = [],
+            IndexingState = IndexingState.Pending,
             CreatedAt = DateTime.UtcNow
         };
 
-        chunk.Raise(new SessionChunkCreatedDomainEvent(
+        chunk.Raise(new ChunkCreatedDomainEvent(
             chunk.SessionId.Value,
             chunk.ChunkIndex.Value,
             chunk.Source.Value,
             chunk.MessageId.Value,
-            ComputeTextHash(chunk.Content),
+            ComputeTextHash(chunk.Content.Value),
             (int)chunk.Role,
             chunk.CreatedAt));
 
         return chunk;
     }
+
+    /// <summary>
+    /// Устанавливает чанк в состояние индексации. Вызывается при создании чанка
+    /// и при запуске повторной индексации через StartIndexing.
+    /// Возвращает ошибку, если чанк уже индексируется.
+    /// </summary>
+    public Result MarkIndexing()
+    {
+        if (IndexingState == IndexingState.Indexing)
+        {
+            return ChunkErrors.AlreadyIndexing(Id);
+        }
+
+        IndexingState = IndexingState.Indexing;
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Регистрирует успешную индексацию чанка в размерности:
+    /// пополняет <see cref="IndexedDimensions"/> и публикует <see cref="ChunkIndexedDomainEvent"/>.
+    /// Повторная индексация той же размерности — ошибочный сценарий (как в Message).
+    /// </summary>
+    public Result MarkIndexed(Dimension dimension)
+    {
+        if (dimension is null)
+        {
+            return ChunkErrors.InvalidDimension;
+        }
+
+        if (IndexedDimensions.Contains(dimension))
+        {
+            return ChunkErrors.AlreadyIndexed(Id, dimension);
+        }
+
+        var updated = IndexedDimensions.Append(dimension).ToArray();
+        IndexedDimensions = updated;
+        IndexingState = IndexingState.Indexed;
+
+        Raise(new ChunkIndexedDomainEvent(
+            Id.SessionId.Value,
+            Id.ChunkIndex.Value,
+            MessageId.Value,
+            dimension.Value,
+            DateTime.UtcNow));
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Очистка индекса чанка в размерности: сбрасывает список размерностей,
+    /// статус в Pending и публикует <see cref="IndexClearedDomainEvent"/>.
+    /// Количество удалённых чанков указывается только в событии сообщения
+    /// (<see cref="MessageIndexClearedDomainEvent"/>).
+    /// </summary>
+    public void ClearIndexedDimension(Dimension dimension)
+    {
+        IndexedDimensions = IndexedDimensions.Where(d => d != dimension).ToArray();
+        IndexingState = IndexingState.Pending;
+
+        Raise(new IndexClearedDomainEvent(
+            Id.SessionId.Value,
+            dimension.Value,
+            DateTime.UtcNow));
+    }
+
+    public void MarkError() => IndexingState = IndexingState.Error;
 
     private static string ComputeTextHash(string text)
     {
@@ -89,7 +162,7 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
     /// Проверяет, является ли контент шумом (невалидным для индексации).
     /// Подбор паттернов зависит от роли чанка. Перенесено из morozcode isRrrNoiseChunk.
     /// </summary>
-    private static bool IsNoise(string content, ChunkRole role)
+    private static bool IsNoise(string content)
     {
         var trimmed = content.Trim();
 
@@ -111,14 +184,8 @@ public sealed partial class Chunk : AggregateRoot<ChunkId>
             return true;
         }
 
-        var patterns = role switch
-        {
-            ChunkRole.ToolOutput => ToolOutputPatterns,
-            _ => CommonPatterns
-        };
-
-        return patterns.Any(pattern => pattern.IsMatch(trimmed));
-    }
+        return CommonPatterns.Any(pattern => pattern.IsMatch(trimmed)); // надо теперь еще выяснять че еще за тул аутпут паттерны у нас и нахрена они были нужны. есть определенная дыра которую надо продумать - сообщение может быть тул кол или тул резалт, но при этом должна быть некая информация о таких сообщениях для векторного поиска, но важная. чанковать я так предполагаю нечего в таких сообщениях, ибо они емкие но мапить их на чанки все равно надо так как вектора в чанках хранятся. вот действительно ли есть какие-то фильтры для тул юз и тул резалт чанков? коли так нужно в чанк еще тип чанка добавлять тогда. просто для меня это странно, а че там фильтровать вообще э я тут тебе комментарий вообще-то написал
+    } 
 
     /// <summary>
     /// Паттерны листинга каталога (H90): строки вида "Directory of C:\..." либо

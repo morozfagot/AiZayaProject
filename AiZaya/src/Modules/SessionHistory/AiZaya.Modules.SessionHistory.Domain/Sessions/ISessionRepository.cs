@@ -1,3 +1,5 @@
+using AiZaya.Modules.SessionHistory.Domain.Messages;
+
 namespace AiZaya.Modules.SessionHistory.Domain.Sessions;
 
 /// <summary>
@@ -9,7 +11,7 @@ public interface ISessionRepository
 
     Task<IReadOnlyList<Session>> GetAllAsync(CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<Session>> GetByStateAsync(SessionState state, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Session>> GetByStateAsync(IndexingState state, CancellationToken cancellationToken);
 
     void Add(Session session);
 
@@ -20,17 +22,8 @@ public interface ISessionRepository
     /// </summary>
     Task DeleteBySessionIdAsync(SessionId sessionId, CancellationToken cancellationToken);
 
-    Task<SessionStateSummary> GetStateSummaryAsync(SessionId sessionId, CancellationToken cancellationToken);
-}
-
-public record SessionStateSummary
-{
-    public SessionId SessionId { get; init; }
-    public SessionState State { get; init; }
-    public int TotalMessages { get; init; }
-    public int IndexedMessages { get; init; }
-    public int PendingMessages { get; init; }
-    public int ErrorMessages { get; init; }
-    public int CurrentDimension { get; init; }
-    public DateTime? LastIndexedAt { get; init; }
+    /// <summary>
+    /// Возвращает все сессии без указанной размерности IndexedDimensions.
+    /// </summary>
+    Task<IReadOnlyList<Session>> GetNotIndexedDimensionAsync(Dimension indexedDimensions, CancellationToken cancellationToken);
 }

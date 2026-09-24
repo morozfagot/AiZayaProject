@@ -1,3 +1,4 @@
+using AiZaya.Modules.SessionHistory.Domain.Messages;
 using AiZaya.Modules.SessionHistory.Domain.Sessions.Events;
 using AiZaya.Shared.Domain.Abstractions;
 using AiZaya.Shared.Domain.Results;
@@ -11,7 +12,9 @@ namespace AiZaya.Modules.SessionHistory.Domain.Sessions;
 public sealed partial class Session : AggregateRoot<SessionId>
 {
     public WorkspacePath WorkspacePath { get; private set; } = null!;
-    public SessionState State { get; private set; }
+    public IndexingState IndexingState { get; private set; }
+    public ActiveStatus IsActive { get; private set; } = null!;
+    public IReadOnlyList<Dimension> IndexedDimensions { get; private set; } = [];
     public DateTime CreatedAt { get; private set; }
     public DateTime UpdatedAt { get; private set; }
 
@@ -39,7 +42,9 @@ public sealed partial class Session : AggregateRoot<SessionId>
         {
             Id = id!,
             WorkspacePath = workspacePath!,
-            State = SessionState.Pending,
+            IndexingState = IndexingState.Pending,
+            IsActive = ActiveStatus.Create(true).Value!,
+            IndexedDimensions = [],
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -47,15 +52,45 @@ public sealed partial class Session : AggregateRoot<SessionId>
         return session;
     }
 
+    /// <summary>
+    /// Деактивация сессии.
+    /// </summary>
+    public Result Deactivate()
+    {
+        if (!IsActive.Value)
+            return Result.Success(); //тут ошибка наоборот - сессия уже неактивна
+
+        IsActive = ActiveStatus.Create(false).Value!;
+        UpdatedAt = DateTime.UtcNow;
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Активация сессии.
+    /// </summary>
+    public Result Activate(DateTime nowUtc)
+    {
+        if (IsActive.Value)
+            return Result.Success(); // а тут ошибка - сессия уже активна
+
+        IsActive = ActiveStatus.Create(true).Value!;
+        UpdatedAt = nowUtc;
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Устанавливает сессию в состояние индексации. Возвращает ошибку, если уже индексируется.
+    /// </summary>
     public Result MarkIndexing()
     {
-        if (State == SessionState.Indexing)
+        if (IndexingState == IndexingState.Indexing)
         {
-            return Result.Success();
+            return SessionErrors.AlreadyIndexing(Id);
         }
 
-        var oldState = State;
-        State = SessionState.Indexing;
+        IndexingState = IndexingState.Indexing;
         UpdatedAt = DateTime.UtcNow;
 
         Raise(new SessionIndexingStartedDomainEvent(Id.Value, UpdatedAt));
@@ -63,25 +98,35 @@ public sealed partial class Session : AggregateRoot<SessionId>
         return Result.Success();
     }
 
-    public Result MarkIndexed(int dimension)
+    public Result MarkIndexed(Dimension dimension)
     {
-        var oldState = State;
-        State = SessionState.Indexed;
+        if (dimension is null)
+        {
+            return SessionErrors.InvalidDimension;
+        }
+
+        if (IndexedDimensions.Contains(dimension))
+        {
+            return SessionErrors.AlreadyIndexed(Id, dimension);
+        }
+
+        IndexedDimensions = IndexedDimensions.Append(dimension).ToArray();
+        IndexingState = IndexingState.Indexed;
         UpdatedAt = DateTime.UtcNow;
 
-        Raise(new SessionIndexedDomainEvent(Id.Value, dimension, UpdatedAt));
+        Raise(new SessionIndexedDomainEvent(Id.Value, dimension.Value, UpdatedAt));
 
         return Result.Success();
     }
 
     public Result MarkPending()
     {
-        if (State == SessionState.Pending)
+        if (IndexingState == IndexingState.Pending)
         {
             return Result.Success();
         }
 
-        State = SessionState.Pending;
+        IndexingState = IndexingState.Pending;
         UpdatedAt = DateTime.UtcNow;
 
         return Result.Success();
@@ -89,18 +134,29 @@ public sealed partial class Session : AggregateRoot<SessionId>
 
     public Result MarkError()
     {
-        State = SessionState.Error;
+        IndexingState = IndexingState.Error;
         UpdatedAt = DateTime.UtcNow;
 
         return Result.Success();
     }
 
-    public Result ClearIndex(int dimension)
+    public Result ClearIndex(Dimension dimension)
     {
-        State = SessionState.Pending;
+        if (dimension is null)
+        {
+            return SessionErrors.InvalidDimension;
+        }
+
+        if (!IndexedDimensions.Contains(dimension))
+        {
+            return Result.Success();
+        }
+
+        IndexedDimensions = IndexedDimensions.Where(d => d != dimension).ToArray();
+        IndexingState = IndexingState.Pending;
         UpdatedAt = DateTime.UtcNow;
 
-        Raise(new SessionIndexClearedDomainEvent(Id.Value, dimension, UpdatedAt));
+        Raise(new SessionIndexClearedDomainEvent(Id.Value, dimension.Value, UpdatedAt));
 
         return Result.Success();
     }
